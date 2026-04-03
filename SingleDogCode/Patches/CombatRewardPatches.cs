@@ -69,14 +69,7 @@ public static class CombatRewardOfferPatch
                 List<Reward> rewards = await RewardsCmd.GenerateForRoomEndDebug(squadPlayer, room);
                 await Hook.BeforeRewardsOffered(squadPlayer.RunState, squadPlayer, rewards);
 
-                if (squadPlayer.NetId == localPlayer.NetId)
-                {
-                    combinedRewards.AddRange(rewards);
-                }
-                else
-                {
-                    combinedRewards.AddRange(RewardOwnershipPolicy.FilterAdditionalSquadRewards(rewards, squadPlayer));
-                }
+                combinedRewards.AddRange(RewardOwnershipPolicy.FilterAdditionalSquadRewards(rewards, squadPlayer));
             }
 
             NRewardsScreen rewardsScreen = NRewardsScreen.ShowScreen(isTerminal: true, localPlayer.RunState);
@@ -106,6 +99,8 @@ public static class CombatRewardOfferPatch
                 NativePlayerSwitchBridge.TrySetLocalContextNetIdPublic(activeCharacter.RuntimeNetId);
             }
 
+            // 在奖励后重新同步前强制重新绑定，确保 PlayerInstance 有效
+            NativePlayerSwitchBridge.EnsureSlotsBoundToRuntimePlayers(forceRebind: true);
             NativePlayerSwitchBridge.SwitchToSquadIndex(activeIndex);
         }
         catch (Exception ex)

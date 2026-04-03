@@ -2,6 +2,7 @@ using HarmonyLib;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Rewards;
+using MegaCrit.Sts2.Core.Runs;
 using SingleDog.Controllers;
 using SingleDog.Policies;
 using SingleDog.Services;
@@ -34,6 +35,11 @@ internal static class SharedCombatGoldHelper
 
     private static bool _isSyncing;
 
+    public static void ResetSyncState()
+    {
+        _isSyncing = false;
+    }
+
     public static async Task<bool> HandleCombatGoldRewardAsync(GoldReward reward)
     {
         Player sourcePlayer = reward.Player;
@@ -44,15 +50,17 @@ internal static class SharedCombatGoldHelper
 
         try
         {
+            GoldDistributionPolicy.ConsumeSharedCombatGoldMarker(reward);
             bool wasGoldStolenBack = WasGoldStolenBackField?.GetValue(reward) as bool? ?? false;
 
             // Let the reward owner process gold normally so their relic hooks still run.
             await PlayerCmd.GainGold(reward.Amount, sourcePlayer, wasGoldStolenBack);
+            RunManager.Instance.RewardSynchronizer.SyncLocalObtainedGold(reward.Amount);
 
-            // After all gain-gold hooks finish, copy the owner's final gold total to the squad.
-            SyncSquadGoldTo(sourcePlayer, sourcePlayer.Gold);
+            // Combat gold is shared as a reward amount, not by flattening everyone's total gold.
+            await GrantSharedCombatGoldToSquad(sourcePlayer, reward.Amount, wasGoldStolenBack);
 
-            SingleDog.MainFile.Logger.Info($"[SharedCombatGold] synced combat gold reward from netId={sourcePlayer.NetId}, finalGold={sourcePlayer.Gold}.");
+            SingleDog.MainFile.Logger.Info($"[SharedCombatGold] granted shared combat gold from netId={sourcePlayer.NetId}, amount={reward.Amount}.");
             return true;
         }
         catch (Exception ex)
@@ -62,7 +70,7 @@ internal static class SharedCombatGoldHelper
         }
     }
 
-    private static void SyncSquadGoldTo(Player sourcePlayer, int finalGold)
+    private static async Task GrantSharedCombatGoldToSquad(Player sourcePlayer, int goldAmount, bool wasGoldStolenBack)
     {
         if (_isSyncing)
         {
@@ -85,14 +93,11 @@ internal static class SharedCombatGoldHelper
                     continue;
                 }
 
-                if (GoldDistributionPolicy.ShouldSyncGoldAcrossSquad(sourcePlayer, squadPlayer)
-                    && squadPlayer.Gold != finalGold)
+                if (GoldDistributionPolicy.ShouldSyncGoldAcrossSquad(sourcePlayer, squadPlayer))
                 {
-                    squadPlayer.Gold = finalGold;
+                    await PlayerCmd.GainGold(goldAmount, squadPlayer, wasGoldStolenBack);
                 }
             }
-
-            SquadController.Instance.Gold = finalGold;
         }
         finally
         {

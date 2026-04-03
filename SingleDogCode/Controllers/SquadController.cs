@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using SingleDog.Data;
+using SingleDog.Patches;
 using SingleDog.Policies;
 using SingleDog.Services;
 
@@ -68,7 +69,16 @@ public class SquadController
     /// </summary>
     public void InitializeSquad(int squadSize, List<CharacterConfig> configs)
     {
+        // 重置所有状态，但保持单例实例
         SquadMembers.Clear();
+        ActiveCharacterIndex = 0;
+        IsInCombat = false;
+        Gold = 99;
+        CurrentAct = 1;
+
+        // 重置静态状态
+        CombatManagerPatchesState.LastProcessedPlayerRound = -1;
+        SharedCombatGoldHelper.ResetSyncState();
         int desiredActiveIndex = 0;
 
         for (int i = 0; i < squadSize; i++)

@@ -59,6 +59,9 @@ public static class CombatManagerPatches
             SingleDog.MainFile.Logger.Info("Combat setup finished, initializing squad combat state.");
             SquadController.Instance.OnCombatStart();
 
+            // 强制重新绑定 Player 实例（解决第二局游戏 PlayerInstance 失效问题）
+            NativePlayerSwitchBridge.EnsureSlotsBoundToRuntimePlayers(forceRebind: true);
+
             // 动态注册结束回合拦截补丁（首次战斗时）
             EndTurnInterceptPatch.TryApplyPatch();
         }
@@ -139,7 +142,7 @@ public static class CombatManagerStartTurnPatch
             CombatManagerPatchesState.LastProcessedPlayerRound = roundNumber;
             SingleDog.MainFile.Logger.Info($"Player round {roundNumber} started, resetting squad turn state.");
             SquadController.Instance.StartNewRound();
-            NativePlayerSwitchBridge.EnsureSlotsBoundToRuntimePlayers();
+            NativePlayerSwitchBridge.EnsureSlotsBoundToRuntimePlayers(forceRebind: false);
             bool switched = NativePlayerSwitchBridge.SwitchToSquadIndex(SquadController.Instance.ActiveCharacterIndex);
             SingleDog.MainFile.Logger.Info($"[SDDBG] StartTurnPostfix native sync slot={SquadController.Instance.ActiveCharacterIndex}, switched={switched}");
 

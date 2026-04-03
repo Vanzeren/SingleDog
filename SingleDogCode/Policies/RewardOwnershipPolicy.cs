@@ -28,6 +28,7 @@ internal static class RewardOwnershipPolicy
                 case CardRemovalReward:
                 case RelicReward:
                 case PotionReward:
+                case GoldReward:
                     yield return reward;
                     break;
                 case LinkedRewardSet linked:

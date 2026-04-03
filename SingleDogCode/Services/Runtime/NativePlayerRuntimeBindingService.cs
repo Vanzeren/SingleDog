@@ -76,7 +76,7 @@ internal static class NativePlayerRuntimeBindingService
         }
     }
 
-    public static void EnsureSlotsBoundToRuntimePlayers()
+    public static void EnsureSlotsBoundToRuntimePlayers(bool forceRebind = false)
     {
         var players = ResolveRuntimePlayers();
         if (players.Count == 0)
@@ -85,6 +85,17 @@ internal static class NativePlayerRuntimeBindingService
         }
 
         var squad = SquadController.Instance.SquadMembers;
+
+        // 强制重新绑定：清理所有现有绑定
+        if (forceRebind)
+        {
+            foreach (var slot in squad)
+            {
+                slot.PlayerInstance = null;
+            }
+            SingleDog.MainFile.Logger.Info("[EnsureSlotsBound] force rebind: cleared all PlayerInstance bindings.");
+        }
+
         var byNetId = new Dictionary<ulong, object>();
         foreach (var player in players)
         {

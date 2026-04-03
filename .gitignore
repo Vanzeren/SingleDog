@@ -56,3 +56,6 @@ desktop.ini
 # Backup files
 *.bak
 *.backup
+
+# Documentation (local only)
+doc/

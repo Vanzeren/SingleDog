@@ -25,7 +25,7 @@ public static class NativePlayerSwitchBridge
             return false;
         }
 
-        EnsureSlotsBoundToRuntimePlayers();
+        EnsureSlotsBoundToRuntimePlayers(forceRebind: false);
         object? playerObj = squad[squadIndex].PlayerInstance;
         ulong playerId = squad[squadIndex].RuntimeNetId != 0
             ? squad[squadIndex].RuntimeNetId
@@ -48,9 +48,9 @@ public static class NativePlayerSwitchBridge
 
     public static bool TrySetLocalContextNetIdPublic(ulong playerId) => NativePlayerRuntimeBindingService.TrySetLocalContextNetId(playerId);
 
-    public static void EnsureSlotsBoundToRuntimePlayers()
+    public static void EnsureSlotsBoundToRuntimePlayers(bool forceRebind = false)
     {
-        NativePlayerRuntimeBindingService.EnsureSlotsBoundToRuntimePlayers();
+        NativePlayerRuntimeBindingService.EnsureSlotsBoundToRuntimePlayers(forceRebind);
     }
 
     internal static void TryRefreshHudForActiveLocalPlayer(ulong playerId, int squadIndex)
@@ -678,7 +678,15 @@ public static class NativePlayerSwitchBridge
                 return;
             }
 
-            object? me =
+            object? me = ResolveCombatPlayerByNetId(combatState, playerId);
+            if (me != null
+                && squadIndex >= 0
+                && squadIndex < SquadController.Instance.SquadMembers.Count)
+            {
+                SquadController.Instance.SquadMembers[squadIndex].PlayerInstance = me;
+            }
+
+            me ??=
                 squadIndex >= 0 && squadIndex < SquadController.Instance.SquadMembers.Count
                     ? SquadController.Instance.SquadMembers[squadIndex].PlayerInstance
                     : null;
@@ -731,6 +739,21 @@ public static class NativePlayerSwitchBridge
             {
                 return -1;
             }
+
+            var playerCombatState =
+                me.GetType().GetProperty("PlayerCombatState", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(me)
+                ?? me.GetType().GetField("PlayerCombatState", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(me);
+            var handPile =
+                playerCombatState?.GetType().GetProperty("Hand", BindingFlags.Public | BindingFlags.Instance)?.GetValue(playerCombatState)
+                ?? playerCombatState?.GetType().GetField("Hand", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(playerCombatState);
+            var cardsObj = handPile?.GetType().GetProperty("Cards", BindingFlags.Public | BindingFlags.Instance)?.GetValue(handPile);
+            if (cardsObj is not IEnumerable cards)
+            {
+                SingleDog.MainFile.Logger.Warn("[CombatRefresh] skipped hand rebuild because target hand cards are unavailable.");
+                return -1;
+            }
+
+            var cardList = cards.Cast<object>().Where(card => card != null).ToList();
 
             // 灏濊瘯澶氱鍙兘鐨勫睘鎬?瀛楁鍚嶆潵鑾峰彇鎵嬬墝瀹瑰櫒鑺傜偣
             var holderContainer =
@@ -789,18 +812,6 @@ public static class NativePlayerSwitchBridge
                 }
             }
 
-            var playerCombatState =
-                me.GetType().GetProperty("PlayerCombatState", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(me)
-                ?? me.GetType().GetField("PlayerCombatState", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(me);
-            var handPile =
-                playerCombatState?.GetType().GetProperty("Hand", BindingFlags.Public | BindingFlags.Instance)?.GetValue(playerCombatState)
-                ?? playerCombatState?.GetType().GetField("Hand", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(playerCombatState);
-            var cardsObj = handPile?.GetType().GetProperty("Cards", BindingFlags.Public | BindingFlags.Instance)?.GetValue(handPile);
-            if (cardsObj is not IEnumerable cards)
-            {
-                return -1;
-            }
-
             var nCardType = ReflectionHelper.FindType("MegaCrit.Sts2.Core.Nodes.Cards.NCard", logFailures: false);
             var nCardCreate = nCardType?.GetMethods(BindingFlags.Public | BindingFlags.Static)
                 .FirstOrDefault(m =>
@@ -821,13 +832,8 @@ public static class NativePlayerSwitchBridge
             // 纭畾 NPlayerHand.Add 鐨勫疄闄呭弬鏁版暟閲忥紝閬垮厤 Parameter count mismatch
             var addMethodParams = addMethod.GetParameters();
             int added = 0;
-            foreach (var card in cards)
+            foreach (var card in cardList)
             {
-                if (card == null)
-                {
-                    continue;
-                }
-
                 var createParams = nCardCreate.GetParameters();
                 object? nCard;
                 if (createParams.Length == 1)
@@ -876,6 +882,40 @@ public static class NativePlayerSwitchBridge
             SingleDog.MainFile.Logger.Warn($"[CombatRefresh] hand rebuild failed: {ex.Message}");
             return -1;
         }
+    }
+
+    private static object? ResolveCombatPlayerByNetId(object combatState, ulong playerId)
+    {
+        try
+        {
+            var players =
+                combatState.GetType().GetProperty("Players", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(combatState)
+                ?? combatState.GetType().GetField("Players", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(combatState);
+            if (players is not IEnumerable enumerable)
+            {
+                return null;
+            }
+
+            foreach (var player in enumerable)
+            {
+                if (player == null)
+                {
+                    continue;
+                }
+
+                ulong? resolvedPlayerId = NativePlayerRuntimeBindingService.GetPlayerId(player);
+                if (resolvedPlayerId == playerId)
+                {
+                    return player;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            SingleDog.MainFile.Logger.Warn($"[CombatRefresh] failed to resolve combat player by netId={playerId}: {ex.Message}");
+        }
+
+        return null;
     }
 
     private static void PrepareHandForRebind(object hand)
@@ -983,6 +1023,15 @@ public static class NativePlayerSwitchBridge
             var energyContainer = combatUi.GetType().GetProperty("EnergyCounterContainer", BindingFlags.Public | BindingFlags.Instance)?.GetValue(combatUi);
             if (energyContainer == null)
             {
+                return (false, false);
+            }
+
+            // 验证 Player 对象有效：检查 PlayerCombatState 是否可访问
+            var pcs = me.GetType().GetProperty("PlayerCombatState", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(me)
+                ?? me.GetType().GetField("PlayerCombatState", BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(me);
+            if (pcs == null)
+            {
+                SingleDog.MainFile.Logger.Warn("[TryRebindCombatMeters] skipped: PlayerCombatState is null, player may be invalid.");
                 return (false, false);
             }
 
