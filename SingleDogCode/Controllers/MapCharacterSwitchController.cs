@@ -316,6 +316,7 @@ public partial class MapCharacterSwitchController : Node
                 if ((typeName.Contains("EventRoom", StringComparison.OrdinalIgnoreCase)
                     || typeName.Contains("MerchantRoom", StringComparison.OrdinalIgnoreCase)
                     || typeName.Contains("RewardsScreen", StringComparison.OrdinalIgnoreCase)
+                    || typeName.Contains("TreasureRoom", StringComparison.OrdinalIgnoreCase)
                     || typeName.Contains("RestSite", StringComparison.OrdinalIgnoreCase))
                     && n.IsInsideTree())
                 {
@@ -417,6 +418,12 @@ public partial class MapCharacterSwitchController : Node
             if (restSiteRoom != null)
             {
                 RebuildRestSiteRoomForActivePlayer();
+            }
+
+            var treasureRoom = FindFirstNodeByTypeName(root, "NTreasureRoom");
+            if (treasureRoom != null)
+            {
+                RefreshTreasureRoomForActivePlayer(treasureRoom);
             }
         }
         catch (Exception ex)
@@ -660,6 +667,52 @@ public partial class MapCharacterSwitchController : Node
         }
 
         _merchantInventoryByPlayer[inventory.Player.NetId] = inventory;
+    }
+
+    private void RefreshTreasureRoomForActivePlayer(Node treasureRoomNode)
+    {
+        try
+        {
+            var runState = treasureRoomNode.GetType().GetField("_runState", BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(treasureRoomNode) as IRunState;
+            if (runState == null)
+            {
+                return;
+            }
+
+            Player? activePlayer = ResolveActiveRunPlayer(runState.Players);
+            if (activePlayer == null)
+            {
+                return;
+            }
+
+            LocalContext.NetId = activePlayer.NetId;
+            NativePlayerSwitchBridge.TrySetLocalContextNetIdPublic(activePlayer.NetId);
+
+            object? relicCollection = treasureRoomNode.GetType().GetField("_relicCollection", BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(treasureRoomNode);
+            if (relicCollection == null)
+            {
+                return;
+            }
+
+            bool isRelicCollectionOpen = treasureRoomNode.GetType().GetField("_isRelicCollectionOpen", BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(treasureRoomNode) as bool? == true;
+            if (!isRelicCollectionOpen)
+            {
+                return;
+            }
+
+            relicCollection.GetType().GetMethod("InitializeRelics", BindingFlags.Public | BindingFlags.Instance)?.Invoke(relicCollection, null);
+
+            var activeScreenContextType = ReflectionHelper.FindType("MegaCrit.Sts2.Core.Nodes.Screens.ScreenContext.ActiveScreenContext", logFailures: false)
+                ?? ReflectionHelper.FindType("MegaCrit.Sts2.Core.ScreenState.ActiveScreenContext", logFailures: false);
+            var activeScreenContext = activeScreenContextType?.GetProperty("Instance", BindingFlags.Public | BindingFlags.Static)?.GetValue(null);
+            activeScreenContext?.GetType().GetMethod("Update", BindingFlags.Public | BindingFlags.Instance)?.Invoke(activeScreenContext, null);
+
+            SingleDog.MainFile.Logger.Info($"[MapSwitch] treasure room vote view refreshed for slot={SquadController.Instance.ActiveCharacterIndex}");
+        }
+        catch (Exception ex)
+        {
+            SingleDog.MainFile.Logger.Warn($"[MapSwitch] treasure room refresh failed: {ex.Message}");
+        }
     }
 }
 
