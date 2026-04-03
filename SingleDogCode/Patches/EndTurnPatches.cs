@@ -1,5 +1,7 @@
 ﻿using HarmonyLib;
 using SingleDog.Controllers;
+using SingleDog.Policies;
+using SingleDog.Services;
 using SingleDog.Util;
 using System;
 using System.Collections;
@@ -122,7 +124,7 @@ public static class EndTurnInterceptPatch
         _inPrefix = true;
         try
         {
-            int slot = ResolveSlotByPlayer(__0);
+            int slot = SquadPlayerResolverService.ResolveSlotByPlayerObject(__0);
             if (slot < 0)
             {
                 slot = squad.ActiveCharacterIndex;
@@ -136,7 +138,7 @@ public static class EndTurnInterceptPatch
             // 触发原生 PlayerEndedTurn 事件，保留按钮/UI 结算表现。
             TryInvokePlayerEndedTurnEvent(__instance, __0, __1);
 
-            bool allSquadEnded = squad.AreAllAliveCharactersTurnEnded();
+            bool allSquadEnded = CharacterSwitchPolicy.AreAllAliveCharactersTurnEnded(squad.SquadMembers);
             if (allSquadEnded)
             {
                 // 放行最后一个角色，让原生进入敌方回合。
@@ -190,7 +192,7 @@ public static class EndTurnInterceptPatch
                 return;
             }
 
-            int slot = ResolveSlotByPlayer(__0);
+            int slot = SquadPlayerResolverService.ResolveSlotByPlayerObject(__0);
             if (slot >= 0 && slot < squad.SquadMembers.Count)
             {
                 squad.SquadMembers[slot].HasEndedTurn = false;
@@ -272,59 +274,4 @@ public static class EndTurnInterceptPatch
         }
     }
 
-    private static int ResolveSlotByPlayer(object? playerObj)
-    {
-        if (playerObj == null)
-        {
-            return -1;
-        }
-
-        ulong? netId = GetPlayerNetId(playerObj);
-        var squad = SquadController.Instance.SquadMembers;
-        if (netId.HasValue)
-        {
-            for (int i = 0; i < squad.Count; i++)
-            {
-                if (squad[i].RuntimeNetId == netId.Value)
-                {
-                    return i;
-                }
-            }
-        }
-
-        for (int i = 0; i < squad.Count; i++)
-        {
-            if (ReferenceEquals(squad[i].PlayerInstance, playerObj))
-            {
-                return i;
-            }
-        }
-
-        return -1;
-    }
-
-    private static ulong? GetPlayerNetId(object? playerObj)
-    {
-        if (playerObj == null)
-        {
-            return null;
-        }
-
-        var t = playerObj.GetType();
-        var p = t.GetProperty("NetId", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? t.GetProperty("Id", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-        if (p?.GetValue(playerObj) is ulong pu)
-        {
-            return pu;
-        }
-
-        var f = t.GetField("netId", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? t.GetField("id", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-        if (f?.GetValue(playerObj) is ulong fu)
-        {
-            return fu;
-        }
-
-        return null;
-    }
 }

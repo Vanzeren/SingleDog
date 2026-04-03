@@ -84,11 +84,13 @@
 
     <ItemGroup>
         <Compile Remove="SingleDog/**"/>
+        <Compile Remove="sts2-ai-teammate/**"/>
         <Compile Remove="materials/**"/>
         <Compile Remove="shaders/**"/>
         <Compile Remove="images/**"/>
         <Compile Remove="**/*.uid"/>
         <EmbeddedResource Remove="SingleDog/**"/>
+        <EmbeddedResource Remove="sts2-ai-teammate/**"/>
         <EmbeddedResource Remove="materials/**"/>
         <EmbeddedResource Remove="shaders/**"/>
         <EmbeddedResource Remove="images/**"/>
@@ -100,6 +102,7 @@
         <None Include="SingleDog.json"/>
         <None Include="project.godot"/>
         <None Include="SingleDog/**"/>
+        <None Include="sts2-ai-teammate/**"/>
     </ItemGroup>
 
     <ItemGroup>

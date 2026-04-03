@@ -7,6 +7,8 @@ using MegaCrit.Sts2.Core.Nodes.Screens;
 using MegaCrit.Sts2.Core.Rewards;
 using MegaCrit.Sts2.Core.Rooms;
 using SingleDog.Controllers;
+using SingleDog.Policies;
+using SingleDog.Services;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -32,12 +34,7 @@ public static class CombatRewardOfferPatch
             return true;
         }
 
-        if (SquadController.Instance.SquadMembers.Count <= 1)
-        {
-            return true;
-        }
-
-        if (!LocalContext.IsMe(player))
+        if (!RewardOwnershipPolicy.ShouldOfferSquadCombatRewards(player, room))
         {
             return true;
         }
@@ -57,7 +54,7 @@ public static class CombatRewardOfferPatch
 
             NativePlayerSwitchBridge.EnsureSlotsBoundToRuntimePlayers();
 
-            List<Player> orderedPlayers = ResolveOrderedSquadPlayers(localPlayer);
+            List<Player> orderedPlayers = SquadPlayerResolverService.ResolveOrderedSquadPlayers(localPlayer);
             if (orderedPlayers.Count == 0)
             {
                 orderedPlayers.Add(localPlayer);
@@ -78,7 +75,7 @@ public static class CombatRewardOfferPatch
                 }
                 else
                 {
-                    combinedRewards.AddRange(FilterAdditionalSquadRewards(rewards, squadPlayer));
+                    combinedRewards.AddRange(RewardOwnershipPolicy.FilterAdditionalSquadRewards(rewards, squadPlayer));
                 }
             }
 
@@ -89,65 +86,6 @@ public static class CombatRewardOfferPatch
         finally
         {
             ResyncToActiveSquadCharacter();
-        }
-    }
-
-    private static List<Player> ResolveOrderedSquadPlayers(Player fallbackPlayer)
-    {
-        var byNetId = fallbackPlayer.RunState.Players.ToDictionary(p => p.NetId, p => p);
-        List<Player> result = new();
-
-        foreach (var slot in SquadController.Instance.SquadMembers)
-        {
-            Player? player = slot.PlayerInstance as Player;
-            if (player != null)
-            {
-                if (!result.Contains(player))
-                {
-                    result.Add(player);
-                }
-
-                continue;
-            }
-
-            if (slot.RuntimeNetId != 0 && byNetId.TryGetValue(slot.RuntimeNetId, out var mapped))
-            {
-                result.Add(mapped);
-            }
-        }
-
-        if (!result.Contains(fallbackPlayer))
-        {
-            result.Add(fallbackPlayer);
-        }
-
-        return result.Distinct().ToList();
-    }
-
-    private static IEnumerable<Reward> FilterAdditionalSquadRewards(IEnumerable<Reward> rewards, Player owner)
-    {
-        foreach (var reward in rewards)
-        {
-            switch (reward)
-            {
-                case CardReward:
-                case SpecialCardReward:
-                case CardRemovalReward:
-                case RelicReward:
-                case PotionReward:
-                    yield return reward;
-                    break;
-                case LinkedRewardSet linked:
-                {
-                    List<Reward> nested = FilterAdditionalSquadRewards(linked.Rewards, owner).ToList();
-                    if (nested.Count > 0)
-                    {
-                        yield return new LinkedRewardSet(nested, owner);
-                    }
-
-                    break;
-                }
-            }
         }
     }
 
@@ -222,7 +160,7 @@ internal static class RewardContextSyncHelper
     {
         try
         {
-            if (!ShouldSyncForReward(reward))
+            if (!RewardOwnershipPolicy.ShouldSyncContextToRewardOwner(reward))
             {
                 return;
             }
@@ -231,7 +169,7 @@ internal static class RewardContextSyncHelper
             LocalContext.NetId = targetNetId;
             NativePlayerSwitchBridge.TrySetLocalContextNetIdPublic(targetNetId);
 
-            int slotIndex = FindSquadSlotIndex(targetNetId);
+            int slotIndex = SquadPlayerResolverService.FindSquadSlotIndex(targetNetId);
             if (slotIndex >= 0 && slotIndex != SquadController.Instance.ActiveCharacterIndex)
             {
                 SquadController.Instance.SwitchToCharacter(slotIndex);
@@ -244,36 +182,4 @@ internal static class RewardContextSyncHelper
         }
     }
 
-    private static bool ShouldSyncForReward(Reward reward)
-    {
-        if (reward.Player?.RunState?.CurrentRoom is not CombatRoom)
-        {
-            return false;
-        }
-
-        return reward is CardReward
-            || reward is SpecialCardReward
-            || reward is CardRemovalReward
-            || reward is RelicReward
-            || reward is PotionReward;
-    }
-
-    private static int FindSquadSlotIndex(ulong netId)
-    {
-        for (int i = 0; i < SquadController.Instance.SquadMembers.Count; i++)
-        {
-            var slot = SquadController.Instance.SquadMembers[i];
-            if (slot.RuntimeNetId == netId)
-            {
-                return i;
-            }
-
-            if (slot.PlayerInstance is Player player && player.NetId == netId)
-            {
-                return i;
-            }
-        }
-
-        return -1;
-    }
 }

@@ -1,6 +1,7 @@
 using HarmonyLib;
 using MegaCrit.Sts2.Core.Entities.Players;
 using SingleDog.Controllers;
+using SingleDog.Services;
 using System;
 using System.Reflection;
 
@@ -31,7 +32,7 @@ public static class CombatEnergySyncPatches
                 return;
             }
 
-            int slotIndex = FindSquadSlotIndex(player.NetId);
+            int slotIndex = SquadPlayerResolverService.FindSquadSlotIndex(player.NetId);
             if (slotIndex < 0)
             {
                 return;
@@ -53,22 +54,4 @@ public static class CombatEnergySyncPatches
         }
     }
 
-    private static int FindSquadSlotIndex(ulong netId)
-    {
-        for (int i = 0; i < SquadController.Instance.SquadMembers.Count; i++)
-        {
-            var slot = SquadController.Instance.SquadMembers[i];
-            if (slot.RuntimeNetId == netId)
-            {
-                return i;
-            }
-
-            if (slot.PlayerInstance is Player player && player.NetId == netId)
-            {
-                return i;
-            }
-        }
-
-        return -1;
-    }
 }

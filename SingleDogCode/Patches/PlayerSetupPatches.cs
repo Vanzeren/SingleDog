@@ -16,8 +16,6 @@ namespace SingleDog.Patches;
 public static class PlayerSetupPatches
 {
     private static Type? _gameType;
-    private static Type? _playerType;
-    private static Type? _characterModelType;
 
     /// <summary>
     /// 目标方法：NGame.StartNewSingleplayerRun
@@ -227,10 +225,15 @@ public static class PlayerSetupPatches
     /// <summary>
     /// 创建 CharacterModel 实例
     /// </summary>
-    private static object? CreateCharacterModel(object characterId)
+    private static object? CreateCharacterModel(object? characterId)
     {
         try
         {
+            if (characterId == null)
+            {
+                return null;
+            }
+
             var characterModelType = ReflectionHelper.FindType("MegaCrit.Sts2.Core.Models.Characters.CharacterModel");
             if (characterModelType == null) return null;
 

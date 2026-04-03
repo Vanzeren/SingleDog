@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using SingleDog.Data;
+using SingleDog.Policies;
+using SingleDog.Services;
 
 namespace SingleDog.Controllers;
 
@@ -115,7 +117,7 @@ public class SquadController
         if (index < 0 || index >= SquadMembers.Count)
             return false;
 
-        if (!SquadMembers[index].IsAlive)
+        if (!CharacterSwitchPolicy.CanSelectCharacter(SquadMembers[index], requireCombatReady: false))
             return false;
 
         int oldIndex = ActiveCharacterIndex;
@@ -148,7 +150,7 @@ public class SquadController
         for (int i = 1; i <= SquadMembers.Count; i++)
         {
             int nextIndex = (ActiveCharacterIndex + i) % SquadMembers.Count;
-            if (SquadMembers[nextIndex].IsAlive && !SquadMembers[nextIndex].HasEndedTurn)
+            if (CharacterSwitchPolicy.CanSelectCharacter(SquadMembers[nextIndex], requireCombatReady: true))
             {
                 return SwitchToCharacter(nextIndex);
             }
@@ -161,7 +163,7 @@ public class SquadController
         for (int i = 1; i <= SquadMembers.Count; i++)
         {
             int prevIndex = (ActiveCharacterIndex - i + SquadMembers.Count) % SquadMembers.Count;
-            if (SquadMembers[prevIndex].IsAlive && !SquadMembers[prevIndex].HasEndedTurn)
+            if (CharacterSwitchPolicy.CanSelectCharacter(SquadMembers[prevIndex], requireCombatReady: true))
             {
                 return SwitchToCharacter(prevIndex);
             }
@@ -224,8 +226,7 @@ public class SquadController
     /// </summary>
     public bool AreAllAliveCharactersTurnEnded()
     {
-        var aliveCharacters = SquadMembers.Where(m => m.IsAlive).ToList();
-        return aliveCharacters.Count > 0 && aliveCharacters.All(m => m.HasEndedTurn);
+        return CharacterSwitchPolicy.AreAllAliveCharactersTurnEnded(SquadMembers);
     }
 
     /// <summary>

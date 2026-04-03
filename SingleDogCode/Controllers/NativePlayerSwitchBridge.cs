@@ -1,5 +1,7 @@
 ﻿using SingleDog.Util;
+
 using System;
+using SingleDog.Services;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
@@ -13,24 +15,6 @@ namespace SingleDog.Controllers;
 /// 2) 鍦ㄧ洰鏍囧璞″浘涓婅嚜鍔ㄥ彂鐜板苟璋冪敤鍙兘鐨勨€滃垏褰撳墠鐜╁鈥濇柟娉?灞炴€?/// </summary>
 public static class NativePlayerSwitchBridge
 {
-    private static readonly string[] DirectMethodNames =
-    {
-        "SetCurrentPlayer",
-        "SetActivePlayer",
-        "SetControlledPlayer",
-        "SetCurrentPlayerIndex",
-        "SetActivePlayerIndex",
-        "SetControlledPlayerIndex",
-        "SwitchToPlayer",
-        "SwitchPlayer",
-        "SetPlayer"
-    };
-
-    private static readonly string[] CandidateVerbTokens = { "set", "switch", "control", "active", "current" };
-    private static readonly string[] CandidateTargetTokens = { "player", "controller", "state", "run" };
-
-    private static readonly HashSet<string> _loggedTargetTypes = new();
-    private static bool _loggedCandidates;
     private static long _lastHudRefreshAtTicks;
 
     public static bool SwitchToSquadIndex(int squadIndex)
@@ -45,34 +29,13 @@ public static class NativePlayerSwitchBridge
         object? playerObj = squad[squadIndex].PlayerInstance;
         ulong playerId = squad[squadIndex].RuntimeNetId != 0
             ? squad[squadIndex].RuntimeNetId
-            : GetPlayerId(playerObj) ?? (ulong)(squadIndex + 1);
+            : NativePlayerRuntimeBindingService.GetPlayerId(playerObj) ?? (ulong)(squadIndex + 1);
 
-        var targets = ResolveSwitchTargets();
-        if (targets.Count == 0)
-        {
-            SingleDog.MainFile.Logger.Warn("[NativeSwitch] no switch target object resolved.");
-            return TrySetLocalContextNetId(playerId);
-        }
-
-        LogTargetsOnce(targets);
-        LogCandidateMethodsOnce(targets);
-
-        bool changed = false;
-        foreach (var target in targets)
-        {
-            changed |= TryKnownMethods(target, squadIndex, playerId, playerObj);
-            changed |= TryKnownProperties(target, squadIndex, playerId, playerObj);
-            changed |= TryAutoDiscoverMethods(target, squadIndex, playerId, playerObj);
-        }
-
-        bool localContextChanged = TrySetLocalContextNetId(playerId);
-        bool syncedLocalPlayerFields = TrySetRunManagerLocalPlayerIds(playerId);
-
-        bool switched = changed || localContextChanged || syncedLocalPlayerFields;
+        bool switched = NativePlayerRuntimeBindingService.TrySwitchTargets(squadIndex, playerId, playerObj);
         if (switched)
         {
-            TryRefreshHudForActiveLocalPlayer(playerId, squadIndex);
-            TryRefreshCombatUiForActiveLocalPlayer(playerId, squadIndex);
+            NativePlayerHudRefreshService.RefreshForActiveLocalPlayer(playerId, squadIndex);
+            NativePlayerCombatUiRefreshService.RefreshForActiveLocalPlayer(playerId, squadIndex);
             SingleDog.MainFile.Logger.Info($"[NativeSwitch] switched active player to squad index {squadIndex} (netId={playerId}).");
         }
         else
@@ -83,467 +46,14 @@ public static class NativePlayerSwitchBridge
         return switched;
     }
 
-    public static bool TrySetLocalContextNetIdPublic(ulong playerId) => TrySetLocalContextNetId(playerId);
-
-    private static bool TrySetLocalContextNetId(ulong playerId)
-    {
-        try
-        {
-            var localContextType = ReflectionHelper.FindType("MegaCrit.Sts2.Core.Context.LocalContext", logFailures: false);
-            var netIdProp = localContextType?.GetProperty("NetId", BindingFlags.Public | BindingFlags.Static);
-            if (netIdProp == null || !netIdProp.CanWrite)
-            {
-                return false;
-            }
-
-            // LocalContext.NetId 鏄?ulong?锛岀洿鎺ヤ紶 ulong 鐢辫绠辫浆鎹负 Nullable<ulong>
-            netIdProp.SetValue(null, playerId);
-            SingleDog.MainFile.Logger.Info($"[NativeSwitch] LocalContext.NetId -> {playerId}");
-            return true;
-        }
-        catch (Exception ex)
-        {
-            SingleDog.MainFile.Logger.Warn($"[NativeSwitch] failed to set LocalContext.NetId: {ex.Message}");
-            return false;
-        }
-    }
-
-    private static void LogTargetsOnce(List<object> targets)
-    {
-        foreach (var t in targets)
-        {
-            var key = t.GetType().FullName ?? t.GetType().Name;
-            if (_loggedTargetTypes.Add(key))
-            {
-                SingleDog.MainFile.Logger.Info($"[NativeSwitch] target: {key}");
-            }
-        }
-    }
-
-    private static void LogCandidateMethodsOnce(List<object> targets)
-    {
-        if (_loggedCandidates)
-        {
-            return;
-        }
-
-        _loggedCandidates = true;
-
-        foreach (var t in targets)
-        {
-            var methods = t.GetType()
-                .GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
-                .Where(m =>
-                {
-                    string n = m.Name.ToLowerInvariant();
-                    bool hasVerb = CandidateVerbTokens.Any(v => n.Contains(v));
-                    bool hasTarget = CandidateTargetTokens.Any(v => n.Contains(v));
-                    return hasVerb && hasTarget && m.GetParameters().Length == 1;
-                })
-                .Take(20)
-                .ToList();
-
-            foreach (var m in methods)
-            {
-                var p = m.GetParameters()[0].ParameterType.Name;
-                SingleDog.MainFile.Logger.Info($"[NativeSwitch] candidate method: {t.GetType().Name}.{m.Name}({p})");
-            }
-        }
-    }
-
-    private static bool TryKnownMethods(object target, int squadIndex, ulong playerId, object? playerObj)
-    {
-        bool changed = false;
-
-        foreach (var methodName in DirectMethodNames)
-        {
-            var methods = target.GetType().GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
-                .Where(m => string.Equals(m.Name, methodName, StringComparison.Ordinal))
-                .ToArray();
-
-            foreach (var m in methods)
-            {
-                changed |= TryInvokeWithBestArg(target, m, squadIndex, playerId, playerObj);
-            }
-        }
-
-        return changed;
-    }
-
-    private static bool TryAutoDiscoverMethods(object target, int squadIndex, ulong playerId, object? playerObj)
-    {
-        bool changed = false;
-
-        var candidates = target.GetType()
-            .GetMethods(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
-            .Where(m =>
-            {
-                if (m.GetParameters().Length != 1)
-                {
-                    return false;
-                }
-
-                string n = m.Name.ToLowerInvariant();
-                bool hasVerb = CandidateVerbTokens.Any(v => n.Contains(v));
-                bool hasTarget = CandidateTargetTokens.Any(v => n.Contains(v));
-                return hasVerb && hasTarget;
-            });
-
-        foreach (var m in candidates)
-        {
-            changed |= TryInvokeWithBestArg(target, m, squadIndex, playerId, playerObj);
-        }
-
-        return changed;
-    }
-
-    private static bool TryInvokeWithBestArg(object target, MethodInfo method, int squadIndex, ulong playerId, object? playerObj)
-    {
-        var pType = method.GetParameters()[0].ParameterType;
-
-        try
-        {
-            if (pType == typeof(int))
-            {
-                method.Invoke(target, new object[] { squadIndex });
-                return true;
-            }
-
-            if (pType == typeof(ulong))
-            {
-                method.Invoke(target, new object[] { playerId });
-                return true;
-            }
-
-            if (pType == typeof(uint))
-            {
-                method.Invoke(target, new object[] { (uint)playerId });
-                return true;
-            }
-
-            if (pType == typeof(long))
-            {
-                method.Invoke(target, new object[] { (long)playerId });
-                return true;
-            }
-
-            if (playerObj != null && pType.IsInstanceOfType(playerObj))
-            {
-                method.Invoke(target, new[] { playerObj });
-                return true;
-            }
-        }
-        catch
-        {
-            // ignore and continue trying
-        }
-
-        return false;
-    }
-
-    private static bool TryKnownProperties(object target, int squadIndex, ulong playerId, object? playerObj)
-    {
-        bool changed = false;
-
-        changed |= TrySetIntProps(target, new[] { "CurrentPlayerIndex", "ActivePlayerIndex", "ControlledPlayerIndex" }, squadIndex);
-        changed |= TrySetULongLikeProps(target, new[]
-        {
-            "CurrentPlayerId", "ActivePlayerId", "ControlledPlayerId",
-            "LocalPlayerId", "LocalNetId", "MyPlayerId", "PlayerId", "NetId"
-        }, playerId);
-
-        if (playerObj != null)
-        {
-            changed |= TrySetObjectProps(target, new[] { "CurrentPlayer", "ActivePlayer", "ControlledPlayer", "Player" }, playerObj);
-        }
-
-        changed |= TrySetULongLikeFields(target, new[]
-        {
-            "localPlayerId", "_localPlayerId", "LocalPlayerId",
-            "localNetId", "_localNetId", "LocalNetId",
-            "myPlayerId", "_myPlayerId", "MyPlayerId",
-            "playerId", "_playerId", "PlayerId",
-            "netId", "_netId", "NetId",
-            "_localPlayer", "localPlayer", "LocalPlayer"
-        }, playerId);
-
-        return changed;
-    }
-
-    private static bool TrySetIntProps(object target, IEnumerable<string> names, int value)
-    {
-        bool changed = false;
-        foreach (var name in names)
-        {
-            var p = target.GetType().GetProperty(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-            if (p == null || !p.CanWrite || p.PropertyType != typeof(int))
-            {
-                continue;
-            }
-
-            try
-            {
-                p.SetValue(target, value);
-                changed = true;
-            }
-            catch { }
-        }
-        return changed;
-    }
-
-    private static bool TrySetULongLikeProps(object target, IEnumerable<string> names, ulong value)
-    {
-        bool changed = false;
-        foreach (var name in names)
-        {
-            var p = target.GetType().GetProperty(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-            if (p == null || !p.CanWrite)
-            {
-                continue;
-            }
-
-            try
-            {
-                if (TryConvertForMemberType(p.PropertyType, value, out var converted))
-                {
-                    p.SetValue(target, converted);
-                    changed = true;
-                }
-            }
-            catch { }
-        }
-        return changed;
-    }
-
-    private static bool TrySetULongLikeFields(object target, IEnumerable<string> names, ulong value)
-    {
-        bool changed = false;
-        foreach (var name in names)
-        {
-            var f = target.GetType().GetField(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-            if (f == null)
-            {
-                continue;
-            }
-
-            try
-            {
-                if (TryConvertForMemberType(f.FieldType, value, out var converted))
-                {
-                    f.SetValue(target, converted);
-                    changed = true;
-                }
-            }
-            catch { }
-        }
-
-        return changed;
-    }
-
-    private static bool TryConvertForMemberType(Type targetType, ulong value, out object? converted)
-    {
-        if (targetType == typeof(ulong))
-        {
-            converted = value;
-            return true;
-        }
-
-        if (targetType == typeof(ulong?))
-        {
-            converted = (ulong?)value;
-            return true;
-        }
-
-        if (targetType == typeof(long))
-        {
-            converted = (long)value;
-            return true;
-        }
-
-        if (targetType == typeof(long?))
-        {
-            converted = (long?)value;
-            return true;
-        }
-
-        if (targetType == typeof(uint))
-        {
-            converted = (uint)value;
-            return true;
-        }
-
-        if (targetType == typeof(uint?))
-        {
-            converted = (uint?)value;
-            return true;
-        }
-
-        if (targetType == typeof(int))
-        {
-            converted = unchecked((int)value);
-            return true;
-        }
-
-        if (targetType == typeof(int?))
-        {
-            converted = unchecked((int?)value);
-            return true;
-        }
-
-        converted = null;
-        return false;
-    }
-
-    private static bool TrySetObjectProps(object target, IEnumerable<string> names, object value)
-    {
-        bool changed = false;
-        foreach (var name in names)
-        {
-            var p = target.GetType().GetProperty(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-            if (p == null || !p.CanWrite || !p.PropertyType.IsInstanceOfType(value))
-            {
-                continue;
-            }
-
-            try
-            {
-                p.SetValue(target, value);
-                changed = true;
-            }
-            catch { }
-        }
-        return changed;
-    }
+    public static bool TrySetLocalContextNetIdPublic(ulong playerId) => NativePlayerRuntimeBindingService.TrySetLocalContextNetId(playerId);
 
     public static void EnsureSlotsBoundToRuntimePlayers()
     {
-        var players = ResolveRuntimePlayers();
-        if (players.Count == 0)
-        {
-            return;
-        }
-
-        var squad = SquadController.Instance.SquadMembers;
-        // Prefer matching by runtime net id (stable after starter-based lobby reorder).
-        var byNetId = new Dictionary<ulong, object>();
-        foreach (var p in players)
-        {
-            var id = GetPlayerId(p);
-            if (id.HasValue && !byNetId.ContainsKey(id.Value))
-            {
-                byNetId[id.Value] = p;
-            }
-        }
-
-        bool allBound = true;
-        foreach (var slot in squad)
-        {
-            if (slot.PlayerInstance != null)
-            {
-                continue;
-            }
-
-            if (slot.RuntimeNetId != 0 && byNetId.TryGetValue(slot.RuntimeNetId, out var matched))
-            {
-                slot.PlayerInstance = matched;
-            }
-            else
-            {
-                allBound = false;
-            }
-        }
-
-        if (!allBound)
-        {
-            int bindCount = Math.Min(players.Count, squad.Count);
-            for (int i = 0; i < bindCount; i++)
-            {
-                if (squad[i].PlayerInstance == null)
-                {
-                    squad[i].PlayerInstance = players[i];
-                    if (squad[i].RuntimeNetId == 0)
-                    {
-                        squad[i].RuntimeNetId = GetPlayerId(players[i]) ?? (ulong)(i + 1);
-                    }
-                }
-            }
-        }
+        NativePlayerRuntimeBindingService.EnsureSlotsBoundToRuntimePlayers();
     }
 
-    private static List<object> ResolveSwitchTargets()
-    {
-        var result = new List<object>();
-
-        var runManagerType = ReflectionHelper.FindType("MegaCrit.Sts2.Core.Runs.RunManager", logFailures: false);
-        var runManager = runManagerType?.GetProperty("Instance", BindingFlags.Public | BindingFlags.Static)?.GetValue(null);
-        var currentRun = runManagerType?.GetProperty("CurrentRun", BindingFlags.Public | BindingFlags.Instance)?.GetValue(runManager);
-        if (currentRun != null) result.Add(currentRun);
-        if (runManager != null) result.Add(runManager);
-
-        var nGameType = ReflectionHelper.FindType("MegaCrit.Sts2.Core.Nodes.NGame", logFailures: false);
-        var nGame = nGameType?.GetProperty("Instance", BindingFlags.Public | BindingFlags.Static)?.GetValue(null);
-        if (nGame != null) result.Add(nGame);
-
-        // Add one more layer: include first-level property objects as switch targets.
-        foreach (var obj in result.ToList())
-        {
-            foreach (var p in obj.GetType().GetProperties(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
-            {
-                if (p.GetIndexParameters().Length > 0) continue;
-                object? value;
-                try { value = p.GetValue(obj); } catch { continue; }
-                if (value == null) continue;
-                var t = value.GetType();
-                if (t.IsPrimitive || value is string) continue;
-                result.Add(value);
-            }
-        }
-
-        return result.Distinct().ToList();
-    }
-
-    private static bool TrySetRunManagerLocalPlayerIds(ulong playerId)
-    {
-        bool changed = false;
-        try
-        {
-            var runManagerType = ReflectionHelper.FindType("MegaCrit.Sts2.Core.Runs.RunManager", logFailures: false);
-            var runManager = runManagerType?.GetProperty("Instance", BindingFlags.Public | BindingFlags.Static)?.GetValue(null);
-            if (runManager == null)
-            {
-                return false;
-            }
-
-            string[] synchronizerProps =
-            {
-                "EventSynchronizer",
-                "RewardSynchronizer",
-                "RestSiteSynchronizer",
-                "FlavorSynchronizer"
-            };
-
-            foreach (var propName in synchronizerProps)
-            {
-                var prop = runManager.GetType().GetProperty(propName, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                var syncObj = prop?.GetValue(runManager);
-                if (syncObj == null)
-                {
-                    continue;
-                }
-
-                changed |= TrySetULongLikeFields(syncObj, new[] { "_localPlayerId", "localPlayerId", "LocalPlayerId" }, playerId);
-                changed |= TrySetULongLikeProps(syncObj, new[] { "LocalPlayerId" }, playerId);
-            }
-        }
-        catch (Exception ex)
-        {
-            SingleDog.MainFile.Logger.Warn($"[NativeSwitch] sync run manager local ids failed: {ex.Message}");
-        }
-
-        return changed;
-    }
-
-    private static void TryRefreshHudForActiveLocalPlayer(ulong playerId, int squadIndex)
+    internal static void TryRefreshHudForActiveLocalPlayer(ulong playerId, int squadIndex)
     {
         try
         {
@@ -1141,7 +651,7 @@ public static class NativePlayerSwitchBridge
         }
     }
 
-    private static void TryRefreshCombatUiForActiveLocalPlayer(ulong playerId, int squadIndex)
+    internal static void TryRefreshCombatUiForActiveLocalPlayer(ulong playerId, int squadIndex)
     {
         try
         {
@@ -1322,7 +832,7 @@ public static class NativePlayerSwitchBridge
                 object? nCard;
                 if (createParams.Length == 1)
                 {
-                    nCard = nCardCreate.Invoke(null, new[] { card });
+                    nCard = nCardCreate.Invoke(null, new object?[] { card });
                 }
                 else
                 {
@@ -1339,7 +849,7 @@ public static class NativePlayerSwitchBridge
                         visibilityArg = Activator.CreateInstance(createParams[1].ParameterType) ?? 1;
                     }
 
-                    nCard = nCardCreate.Invoke(null, new[] { card, visibilityArg });
+                    nCard = nCardCreate.Invoke(null, new object?[] { card, visibilityArg });
                 }
                 if (nCard == null)
                 {
@@ -1761,93 +1271,5 @@ public static class NativePlayerSwitchBridge
         return null;
     }
 
-    private static List<object> ResolveRuntimePlayers()
-    {
-        var runManagerType = ReflectionHelper.FindType("MegaCrit.Sts2.Core.Runs.RunManager", logFailures: false);
-        var runManager = runManagerType?.GetProperty("Instance", BindingFlags.Public | BindingFlags.Static)?.GetValue(null);
-        var currentRun = runManagerType?.GetProperty("CurrentRun", BindingFlags.Public | BindingFlags.Instance)?.GetValue(runManager);
-        var list = TryGetPlayersList(currentRun);
-        if (list.Count > 0) return list;
-
-        var nGameType = ReflectionHelper.FindType("MegaCrit.Sts2.Core.Nodes.NGame", logFailures: false);
-        var nGame = nGameType?.GetProperty("Instance", BindingFlags.Public | BindingFlags.Static)?.GetValue(null);
-        list = TryGetPlayersList(nGame);
-        if (list.Count > 0) return list;
-
-        list = TryGetPlayersList(runManager);
-        return list;
-    }
-
-    private static List<object> TryGetPlayersList(object? obj)
-    {
-        if (obj == null)
-        {
-            return new List<object>();
-        }
-
-        var direct = ToObjectList(GetProperty(obj, "Players"));
-        if (direct.Count > 0) return direct;
-
-        foreach (var p in obj.GetType().GetProperties(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance))
-        {
-            if (p.GetIndexParameters().Length > 0) continue;
-            object? value;
-            try { value = p.GetValue(obj); } catch { continue; }
-            var nested = ToObjectList(GetProperty(value, "Players"));
-            if (nested.Count > 0) return nested;
-        }
-
-        return new List<object>();
-    }
-
-    private static object? GetProperty(object? obj, string name)
-    {
-        if (obj == null) return null;
-        var p = obj.GetType().GetProperty(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-        return p?.GetValue(obj);
-    }
-
-    private static List<object> ToObjectList(object? maybeEnumerable)
-    {
-        var list = new List<object>();
-        if (maybeEnumerable is not IEnumerable e || maybeEnumerable is string)
-        {
-            return list;
-        }
-
-        foreach (var item in e)
-        {
-            if (item != null) list.Add(item);
-        }
-
-        return list;
-    }
-
-    private static ulong? GetPlayerId(object? playerObj)
-    {
-        if (playerObj == null)
-        {
-            return null;
-        }
-
-        var t = playerObj.GetType();
-        var p = t.GetProperty("NetId", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? t.GetProperty("Id", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-        if (p != null)
-        {
-            var v = p.GetValue(playerObj);
-            if (v is ulong u) return u;
-        }
-
-        var f = t.GetField("netId", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? t.GetField("id", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-        if (f != null)
-        {
-            var v = f.GetValue(playerObj);
-            if (v is ulong u) return u;
-        }
-
-        return null;
-    }
 }
 
