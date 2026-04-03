@@ -1,0 +1,58 @@
+# Godot
+.godot/
+*.tmp
+*.import
+
+# Build outputs
+bin/
+obj/
+/android/
+/ios/
+/macos/
+/windows/
+publish/
+Properties/
+.claude/
+.dotnet_home/
+.dotnet/
+# IDE
+.git/
+.idea/
+.vs/
+*.user
+*.suo
+*.userprefs
+launchSettings.json
+
+# NuGet/packages (should be restored via restore)
+packages/
+
+# Game references (external dependency)
+slay the spire2/
+sts2-ai-teammate/
+
+# Editor configs
+.editorconfig
+
+# Godot/C# specific
+*cs.uid
+
+# Logs
+*.log
+
+# OS specific
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Temporary files
+*.tmp
+*.temp
+*~
+
+# Rider/JetBrains
+*.sln.iml
+
+# Backup files
+*.bak
+*.backup

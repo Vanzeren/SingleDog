@@ -1,0 +1,11 @@
+{
+  "id": "SingleDog",
+  "name": "SingleDog",
+  "author": "adaxi",
+  "description": "Slay the Spire 2 Solo Squad Mod - 单人军团模式",
+  "version": "v0.0.1",
+  "has_pck": false,
+  "has_dll": true,
+  "dependencies": [],
+  "affects_gameplay": true
+}
