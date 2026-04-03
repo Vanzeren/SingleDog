@@ -2,8 +2,9 @@ using HarmonyLib;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Entities.Players;
 using MegaCrit.Sts2.Core.Rewards;
-using MegaCrit.Sts2.Core.Rooms;
 using SingleDog.Controllers;
+using SingleDog.Policies;
+using SingleDog.Services;
 using System;
 using System.Reflection;
 using System.Threading.Tasks;
@@ -16,12 +17,7 @@ public static class SharedCombatGoldRewardPatch
     [HarmonyPrefix]
     public static bool Prefix(GoldReward __instance, ref Task<bool> __result)
     {
-        if (__instance.Player?.RunState?.CurrentRoom is not CombatRoom)
-        {
-            return true;
-        }
-
-        if (SquadController.Instance.SquadMembers.Count <= 1)
+        if (!GoldDistributionPolicy.ShouldShareCombatGold(__instance))
         {
             return true;
         }
@@ -54,7 +50,7 @@ internal static class SharedCombatGoldHelper
             await PlayerCmd.GainGold(reward.Amount, sourcePlayer, wasGoldStolenBack);
 
             // After all gain-gold hooks finish, copy the owner's final gold total to the squad.
-            SyncSquadGoldTo(sourcePlayer.Gold, sourcePlayer.NetId);
+            SyncSquadGoldTo(sourcePlayer, sourcePlayer.Gold);
 
             SingleDog.MainFile.Logger.Info($"[SharedCombatGold] synced combat gold reward from netId={sourcePlayer.NetId}, finalGold={sourcePlayer.Gold}.");
             return true;
@@ -66,7 +62,7 @@ internal static class SharedCombatGoldHelper
         }
     }
 
-    private static void SyncSquadGoldTo(int finalGold, ulong sourceNetId)
+    private static void SyncSquadGoldTo(Player sourcePlayer, int finalGold)
     {
         if (_isSyncing)
         {
@@ -84,12 +80,13 @@ internal static class SharedCombatGoldHelper
                     continue;
                 }
 
-                if (squadPlayer.NetId == sourceNetId)
+                if (squadPlayer.NetId == sourcePlayer.NetId)
                 {
                     continue;
                 }
 
-                if (squadPlayer.Gold != finalGold)
+                if (GoldDistributionPolicy.ShouldSyncGoldAcrossSquad(sourcePlayer, squadPlayer)
+                    && squadPlayer.Gold != finalGold)
                 {
                     squadPlayer.Gold = finalGold;
                 }

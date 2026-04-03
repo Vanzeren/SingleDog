@@ -1,5 +1,6 @@
 using HarmonyLib;
 using SingleDog.Controllers;
+using SingleDog.Services;
 using SingleDog.Util;
 using System;
 using System.Collections;
@@ -129,7 +130,7 @@ public static class LocalContextSyncPatches
                 var owner =
                     __instance.GetType().GetProperty("Owner", BindingFlags.Public | BindingFlags.Instance)?.GetValue(__instance)
                     ?? __instance.GetType().GetField("_owner", BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(__instance);
-                ulong? ownerId = GetPlayerNetId(owner);
+                ulong? ownerId = SquadPlayerResolverService.GetPlayerNetId(owner);
                 SingleDog.MainFile.Logger.Info($"[SDDBG] EnqueueManualPlay ownerNetId={ownerId}, activeSlot={SquadController.Instance.ActiveCharacterIndex}");
             }
             catch (Exception ex)
@@ -158,7 +159,7 @@ public static class LocalContextSyncPatches
             {
                 var playerProp = action.GetType().GetProperty("Player", BindingFlags.Public | BindingFlags.Instance);
                 var player = playerProp?.GetValue(action);
-                ulong? playerId = GetPlayerNetId(player);
+                ulong? playerId = SquadPlayerResolverService.GetPlayerNetId(player);
 
                 var localContextType = ReflectionHelper.FindType("MegaCrit.Sts2.Core.Context.LocalContext", logFailures: false);
                 var netIdProp = localContextType?.GetProperty("NetId", BindingFlags.Public | BindingFlags.Static);
@@ -194,9 +195,7 @@ public static class LocalContextSyncPatches
                 return;
             }
 
-            ulong netId = slot.RuntimeNetId != 0
-                ? slot.RuntimeNetId
-                : GetPlayerNetId(slot.PlayerInstance) ?? (ulong)(idx + 1);
+            ulong netId = SquadPlayerResolverService.ResolveActiveSlotNetId() ?? (ulong)(idx + 1);
             if (NativePlayerSwitchBridge.TrySetLocalContextNetIdPublic(netId))
             {
                 SingleDog.MainFile.Logger.Info($"{tag}: LocalContext.NetId={netId}, slot={idx}");
@@ -208,33 +207,6 @@ public static class LocalContextSyncPatches
         }
     }
 
-    private static ulong? GetPlayerNetId(object? playerObj)
-    {
-        if (playerObj == null)
-        {
-            return null;
-        }
-
-        var t = playerObj.GetType();
-        var p = t.GetProperty("NetId", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? t.GetProperty("Id", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-        if (p != null)
-        {
-            var v = p.GetValue(playerObj);
-            if (v is ulong u) return u;
-        }
-
-        var f = t.GetField("netId", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? t.GetField("id", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-        if (f != null)
-        {
-            var v = f.GetValue(playerObj);
-            if (v is ulong u) return u;
-        }
-
-        return null;
-    }
-
     private static bool ShouldHandleActionAsLocalControlledPlayer(object action, ulong? actionPlayerId)
     {
         if (actionPlayerId == null)
@@ -244,10 +216,7 @@ public static class LocalContextSyncPatches
 
         try
         {
-            var activeSlot = SquadController.Instance.ActiveCharacter;
-            ulong? activeNetId = activeSlot?.RuntimeNetId != 0
-                ? activeSlot?.RuntimeNetId
-                : GetPlayerNetId(activeSlot?.PlayerInstance);
+            ulong? activeNetId = SquadPlayerResolverService.ResolveActiveSlotNetId();
 
             if (activeNetId == null || activeNetId != actionPlayerId)
             {
@@ -429,30 +398,4 @@ public static class LocalContextGetMeOverridePatch
         return result;
     }
 
-    private static ulong? GetPlayerNetId(object? playerObj)
-    {
-        if (playerObj == null)
-        {
-            return null;
-        }
-
-        var t = playerObj.GetType();
-        var p = t.GetProperty("NetId", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? t.GetProperty("Id", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-        if (p != null)
-        {
-            var v = p.GetValue(playerObj);
-            if (v is ulong u) return u;
-        }
-
-        var f = t.GetField("netId", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
-                ?? t.GetField("id", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-        if (f != null)
-        {
-            var v = f.GetValue(playerObj);
-            if (v is ulong u) return u;
-        }
-
-        return null;
-    }
 }

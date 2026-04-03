@@ -1,5 +1,6 @@
 using HarmonyLib;
 using SingleDog.Controllers;
+using SingleDog.Services;
 using SingleDog.Util;
 using System;
 using System.Reflection;
@@ -116,7 +117,7 @@ public static class RuntimeLocalPlayerBindingPatches
                 return;
             }
 
-            ulong netId = slot.RuntimeNetId != 0 ? slot.RuntimeNetId : (ulong)(idx + 1);
+            ulong netId = SquadPlayerResolverService.ResolveActiveSlotNetId() ?? (ulong)(idx + 1);
             NativePlayerSwitchBridge.TrySetLocalContextNetIdPublic(netId);
 
             var f = instance.GetType().GetField("_localPlayerId", BindingFlags.NonPublic | BindingFlags.Instance);
@@ -134,37 +135,18 @@ public static class RuntimeLocalPlayerBindingPatches
 
     private static void RebindEventRoomToLocalEvent(object eventRoom)
     {
-        var runManager = GetRunManagerInstance();
-        var eventSync = runManager?.GetType().GetProperty("EventSynchronizer", BindingFlags.Public | BindingFlags.Instance)?.GetValue(runManager);
-        if (eventSync == null)
+        if (eventRoom is not Godot.Node eventRoomNode)
         {
             return;
         }
 
-        var getLocalEvent = eventSync.GetType().GetMethod("GetLocalEvent", BindingFlags.Public | BindingFlags.Instance);
-        var localEvent = getLocalEvent?.Invoke(eventSync, null);
-        if (localEvent == null)
-        {
-            return;
-        }
-
-        var eventField = eventRoom.GetType().GetField("_event", BindingFlags.NonPublic | BindingFlags.Instance);
-        var current = eventField?.GetValue(eventRoom);
-        if (eventField == null || ReferenceEquals(current, localEvent))
-        {
-            return;
-        }
-
-        eventField.SetValue(eventRoom, localEvent);
-        eventRoom.GetType().GetMethod("RefreshEventState", BindingFlags.NonPublic | BindingFlags.Instance)
-            ?.Invoke(eventRoom, new[] { localEvent });
-        SingleDog.MainFile.Logger.Info("[RuntimeBind] NEventRoom rebound to local event before click.");
+        MapEventRefreshService.RebindEventRoomToLocalEvent(eventRoomNode);
     }
 
     private static object? GetRunManagerInstance()
     {
-        var t = ReflectionHelper.FindType("MegaCrit.Sts2.Core.Runs.RunManager", logFailures: false);
-        return t?.GetProperty("Instance", BindingFlags.Public | BindingFlags.Static)?.GetValue(null);
+        var runManagerType = ReflectionHelper.FindType("MegaCrit.Sts2.Core.Runs.RunManager", logFailures: false);
+        return runManagerType?.GetProperty("Instance", BindingFlags.Public | BindingFlags.Static)?.GetValue(null);
     }
 
     private static bool GetBool(object obj, string propertyName)
@@ -173,4 +155,3 @@ public static class RuntimeLocalPlayerBindingPatches
         return p?.GetValue(obj) as bool? ?? false;
     }
 }
-
