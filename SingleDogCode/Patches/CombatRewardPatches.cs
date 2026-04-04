@@ -1,4 +1,4 @@
-using HarmonyLib;
+﻿using HarmonyLib;
 using MegaCrit.Sts2.Core.Commands;
 using MegaCrit.Sts2.Core.Context;
 using MegaCrit.Sts2.Core.Entities.Players;
@@ -9,6 +9,7 @@ using MegaCrit.Sts2.Core.Rooms;
 using SingleDog.Controllers;
 using SingleDog.Policies;
 using SingleDog.Services;
+using SingleDog.Util;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -90,18 +91,14 @@ public static class CombatRewardOfferPatch
             var activeCharacter = SquadController.Instance.ActiveCharacter;
             if (activeCharacter == null)
             {
+                LocalPlayerContextHelper.TrySyncLocalContextToTrueLocalPlayer("[SquadRewards] after rewards (no active character)");
                 return;
             }
 
-            if (activeCharacter.RuntimeNetId != 0)
-            {
-                LocalContext.NetId = activeCharacter.RuntimeNetId;
-                NativePlayerSwitchBridge.TrySetLocalContextNetIdPublic(activeCharacter.RuntimeNetId);
-            }
-
-            // 在奖励后重新同步前强制重新绑定，确保 PlayerInstance 有效
+            // Keep native view on active slot, then restore true-local context for map/progress systems.
             NativePlayerSwitchBridge.EnsureSlotsBoundToRuntimePlayers(forceRebind: true);
             NativePlayerSwitchBridge.SwitchToSquadIndex(activeIndex);
+            LocalPlayerContextHelper.TrySyncLocalContextToTrueLocalPlayer("[SquadRewards] after rewards");
         }
         catch (Exception ex)
         {
@@ -176,5 +173,4 @@ internal static class RewardContextSyncHelper
             SingleDog.MainFile.Logger.Warn($"[SquadRewards] reward context sync failed: {ex.Message}");
         }
     }
-
 }

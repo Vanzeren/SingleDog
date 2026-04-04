@@ -5,6 +5,8 @@ using SingleDog.Data;
 using SingleDog.Patches;
 using SingleDog.Policies;
 using SingleDog.Services;
+using MegaCrit.Sts2.Core.Entities.Players;
+using System.Reflection;
 
 namespace SingleDog.Controllers;
 
@@ -63,6 +65,14 @@ public class SquadController
     /// 事件：小队回合结束时触发
     /// </summary>
     public event Action? OnSquadTurnEnded;
+
+    /// <summary>
+    /// 触发角色死亡事件
+    /// </summary>
+    public void InvokeCharacterDied(int characterIndex, CharacterSlot character)
+    {
+        OnCharacterDied?.Invoke(characterIndex, character);
+    }
 
     /// <summary>
     /// 初始化小队 (游戏开始时调用)
@@ -336,11 +346,12 @@ public class SquadController
     public void OnCombatEnd()
     {
         IsInCombat = false;
+        SyncSlotHealthFromRuntimePlayers();
         foreach (var member in SquadMembers)
         {
             member.HasEndedTurn = false;
         }
-        SingleDog.MainFile.Logger.Info("战斗结束");
+        SingleDog.MainFile.Logger.Info("战斗结束，重置所有存活角色的回合状态和投票权限");
     }
 
     /// <summary>
@@ -354,6 +365,110 @@ public class SquadController
         Gold = 99;
         CurrentAct = 1;
         _instance = null;
+    }
+
+    private void SyncSlotHealthFromRuntimePlayers()
+    {
+        foreach (var slot in SquadMembers)
+        {
+            if (slot.PlayerInstance is not Player player)
+            {
+                continue;
+            }
+
+            int? hp = TryReadCurrentHp(player);
+            int? maxHp = TryReadMaxHp(player);
+            if (!hp.HasValue && !maxHp.HasValue)
+            {
+                continue;
+            }
+
+            if (maxHp.HasValue && maxHp.Value > 0)
+            {
+                slot.MaxHealth = maxHp.Value;
+            }
+
+            if (hp.HasValue)
+            {
+                int clampedHp = Math.Max(0, hp.Value);
+                slot.CurrentHealth = clampedHp;
+                SingleDog.MainFile.Logger.Info($"[CombatEnd] slot={slot.SlotIndex}, netId={player.NetId}, synced HP={slot.CurrentHealth}/{slot.MaxHealth}");
+            }
+        }
+    }
+
+    private static int? TryReadCurrentHp(Player player)
+    {
+        try
+        {
+            var creature =
+                player.GetType().GetProperty("Creature", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(player)
+                ?? player.GetType().GetField("Creature", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(player);
+            if (creature == null)
+            {
+                return null;
+            }
+
+            foreach (var name in new[] { "CurrentHp", "CurrentHealth", "Hp", "Health" })
+            {
+                var p = creature.GetType().GetProperty(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                if (p?.GetValue(creature) is int intValue)
+                {
+                    return intValue;
+                }
+            }
+
+            foreach (var name in new[] { "_currentHp", "currentHp", "_hp", "hp" })
+            {
+                var f = creature.GetType().GetField(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                if (f?.GetValue(creature) is int intValue)
+                {
+                    return intValue;
+                }
+            }
+        }
+        catch
+        {
+        }
+
+        return null;
+    }
+
+    private static int? TryReadMaxHp(Player player)
+    {
+        try
+        {
+            var creature =
+                player.GetType().GetProperty("Creature", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(player)
+                ?? player.GetType().GetField("Creature", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(player);
+            if (creature == null)
+            {
+                return null;
+            }
+
+            foreach (var name in new[] { "MaxHp", "MaxHealth", "MaxHpBase" })
+            {
+                var p = creature.GetType().GetProperty(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                if (p?.GetValue(creature) is int intValue)
+                {
+                    return intValue;
+                }
+            }
+
+            foreach (var name in new[] { "_maxHp", "maxHp", "_maxHealth", "maxHealth" })
+            {
+                var f = creature.GetType().GetField(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                if (f?.GetValue(creature) is int intValue)
+                {
+                    return intValue;
+                }
+            }
+        }
+        catch
+        {
+        }
+
+        return null;
     }
 }
 

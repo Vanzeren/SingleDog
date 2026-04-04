@@ -5,6 +5,7 @@ using System.Reflection;
 using SingleDog.Controllers;
 using SingleDog.Data;
 using SingleDog.Util;
+using MegaCrit.Sts2.Core.Runs;
 
 namespace SingleDog.UI;
 
@@ -634,9 +635,11 @@ public partial class CharacterSelectionPanel : Window
                 0,
                 Math.Max(0, squad.SquadMembers.Count - 1));
 
+            ulong trueLocalNetId = ResolveLocalNetId(netService);
+
             for (int i = 0; i < squad.SquadMembers.Count; i++)
             {
-                // starter takes runtime netId=1 so the very first local flow belongs to starter.
+                // Starter should use the true local net id so all local-player lookups keep working.
                 int logicalSlot = (starterIndex + i) % squad.SquadMembers.Count;
                 var member = squad.SquadMembers[logicalSlot];
                 var characterModel = CreateCharacterModel(member.CharacterClass);
@@ -653,7 +656,12 @@ public partial class CharacterSelectionPanel : Window
                     return null;
                 }
 
-                ulong runtimeNetId = (ulong)(i + 1);
+                ulong runtimeNetId = i == 0 ? trueLocalNetId : (ulong)(i + 1);
+                if (i > 0 && runtimeNetId == trueLocalNetId)
+                {
+                    // Avoid duplicate IDs when fallback sequence happens to hit the real local id.
+                    runtimeNetId = (ulong)(1000 + i);
+                }
                 member.RuntimeNetId = runtimeNetId;
                 fId.SetValue(lobbyPlayer, runtimeNetId);
                 fSlot.SetValue(lobbyPlayer, i);
@@ -712,6 +720,33 @@ public partial class CharacterSelectionPanel : Window
         {
             SingleDog.MainFile.Logger.Error($"[SingleDog] CreateCharacterModel 失败: {ex}");
             return null;
+        }
+    }
+
+    private static ulong ResolveLocalNetId(object netService)
+    {
+        try
+        {
+            var netServiceType = netService.GetType();
+            var netIdProp = netServiceType.GetProperty("NetId", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+                           ?? netServiceType.GetProperty("Id", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+            if (netIdProp?.GetValue(netService) is ulong netId && netId != 0)
+            {
+                return netId;
+            }
+        }
+        catch
+        {
+            // Fall through to run manager / default fallback.
+        }
+
+        try
+        {
+            return RunManager.Instance?.NetService?.NetId ?? 1;
+        }
+        catch
+        {
+            return 1;
         }
     }
 

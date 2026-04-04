@@ -51,7 +51,7 @@ public class CharacterSlot
     /// 角色是否在本场战斗中已确认结束回合
     /// </summary>
     public bool HasEndedTurn { get; set; } = false;
-
+    
     /// <summary>
     /// 控制模式 (Manual, Assist, Agent)
     /// </summary>

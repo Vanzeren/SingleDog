@@ -34,7 +34,7 @@ public static class LocalContextSyncPatches
     [HarmonyPostfix]
     public static void MapSelectionSyncCtorPostfix()
     {
-        TrySyncLocalContextToActiveSlot("[LocalContextSync] after MapSelectionSynchronizer ctor");
+        LocalPlayerContextHelper.TrySyncLocalContextToTrueLocalPlayer("[LocalContextSync] after MapSelectionSynchronizer ctor");
     }
 
     [HarmonyPatch]
@@ -50,7 +50,7 @@ public static class LocalContextSyncPatches
         [HarmonyPrefix]
         public static void Prefix()
         {
-            TrySyncLocalContextToActiveSlot("[LocalContextSync] before NMapScreen.Open");
+            LocalPlayerContextHelper.TrySyncLocalContextToTrueLocalPlayer("[LocalContextSync] before NMapScreen.Open");
         }
     }
 
@@ -88,7 +88,7 @@ public static class LocalContextSyncPatches
         [HarmonyPrefix]
         public static void Prefix()
         {
-            TrySyncLocalContextToActiveSlot("[LocalContextSync] before StartNewMultiplayerRun");
+            LocalPlayerContextHelper.TrySyncLocalContextToTrueLocalPlayer("[LocalContextSync] before StartNewMultiplayerRun");
         }
     }
 

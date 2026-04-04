@@ -130,6 +130,16 @@ public static class EndTurnInterceptPatch
                 slot = squad.ActiveCharacterIndex;
             }
 
+            // 检查角色是否已死亡，死亡角色跳过结束回合处理
+            // 注意：死亡处理由 PlayerDeathPatch 负责，这里直接阻断原生逻辑
+            if (!squad.SquadMembers[slot].IsAlive)
+            {
+                SingleDog.MainFile.Logger.Info($"[EndTurnPatchV3] Slot {slot} is dead, blocking native end-turn");
+                // 从原生 ready 集合中移除死亡玩家，防止干扰
+                TryRemoveNativeReady(__instance, __0);
+                return false; // 阻断原生处理，避免触发自动回合推进
+            }
+
             if (!squad.SquadMembers[slot].HasEndedTurn)
             {
                 squad.EndCharacterTurn(slot);

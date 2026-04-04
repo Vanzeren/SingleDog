@@ -220,6 +220,7 @@ public static class CombatManagerEndCombatPatch
         try
         {
             SquadController.Instance.OnCombatEnd();
+            LocalPlayerContextHelper.TrySyncLocalContextToTrueLocalPlayer("[CombatEnd] sync true local player");
             SingleDog.MainFile.Logger.Info("[SDDBG] EndCombatPostfix: squad combat state cleaned.");
         }
         catch (Exception ex)
