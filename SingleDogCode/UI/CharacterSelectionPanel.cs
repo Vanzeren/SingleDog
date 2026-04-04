@@ -14,8 +14,10 @@ public partial class CharacterSelectionPanel : Window
 
     private OptionButton? _squadSizeSelector;
     private OptionButton? _starterSelector;
+    private OptionButton? _ascensionSelector;
     private CheckBox? _instantWinTestModeCheckbox;
     private bool _starterInitialized;
+    private int _selectedAscension;
     private VBoxContainer? _characterSlotsContainer;
     private readonly List<CharacterConfigUI> _characterConfigUIs = new();
 
@@ -141,6 +143,20 @@ public partial class CharacterSelectionPanel : Window
         _starterSelector.CustomMinimumSize = new Vector2(180, 0);
         sizeRow.AddChild(_starterSelector);
         setupContent.AddChild(sizeRow);
+
+        setupContent.AddChild(new Control { CustomMinimumSize = new Vector2(0, 12) });
+
+        var ascensionRow = new HBoxContainer
+        {
+            Alignment = BoxContainer.AlignmentMode.Center,
+            SizeFlagsHorizontal = Control.SizeFlags.Fill
+        };
+        ascensionRow.AddChild(CreateFieldLabel("Ascension"));
+        _ascensionSelector = new OptionButton();
+        _ascensionSelector.CustomMinimumSize = new Vector2(130, 0);
+        PopulateAscensionSelector();
+        ascensionRow.AddChild(_ascensionSelector);
+        setupContent.AddChild(ascensionRow);
 
         setupContent.AddChild(new Control { CustomMinimumSize = new Vector2(0, 12) });
 
@@ -313,9 +329,11 @@ public partial class CharacterSelectionPanel : Window
 
             SquadController.Instance.InitializeSquad(configs.Count, configs);
             SquadController.Instance.SwitchToCharacter(starterIndex);
+            _selectedAscension = _ascensionSelector?.GetSelectedId() ?? 0;
             TestModeController.IsInstantWinEnabled = _instantWinTestModeCheckbox?.ButtonPressed == true;
             SingleDog.MainFile.Logger.Info($"[SingleDog] 开局前强制激活 starter 槽位: {SquadController.Instance.ActiveCharacterIndex}");
             SingleDog.MainFile.Logger.Info($"[SingleDog] 小队配置完成: {configs.Count}人");
+            SingleDog.MainFile.Logger.Info($"[SingleDog] Ascension: {_selectedAscension}");
             SingleDog.MainFile.Logger.Info($"[SingleDog] 测试模式 InstantWinCombat: {TestModeController.IsInstantWinEnabled}");
 
             QueueFree();
@@ -433,7 +451,7 @@ public partial class CharacterSelectionPanel : Window
             var emptyModifiers = Array.CreateInstance(modifierModelType, 0);
             var seed = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString("X");
 
-            _ = StartMultiplayerGameAsync(ngame, startMethod, lobby, acts, emptyModifiers, seed, 0);
+            _ = StartMultiplayerGameAsync(ngame, startMethod, lobby, acts, emptyModifiers, seed, _selectedAscension);
             SingleDog.MainFile.Logger.Info("[SingleDog] 已触发官方多人开局调用");
         }
         catch (Exception ex)
@@ -647,7 +665,7 @@ public partial class CharacterSelectionPanel : Window
                 addMethod.Invoke(playersList, new[] { lobbyPlayer });
             }
 
-            SingleDog.MainFile.Logger.Info($"[SingleDog] Lobby 构建完成，玩家数: {squad.SquadMembers.Count}，starterSlot={starterIndex}");
+            SingleDog.MainFile.Logger.Info($"[SingleDog] Lobby 构建完成，玩家数: {squad.SquadMembers.Count}，starterSlot={starterIndex}，ascension={Math.Clamp(_selectedAscension, 0, 10)}");
             return lobby;
         }
         catch (Exception ex)
@@ -700,6 +718,49 @@ public partial class CharacterSelectionPanel : Window
     private void OnCancel()
     {
         QueueFree();
+    }
+
+    private void PopulateAscensionSelector()
+    {
+        if (_ascensionSelector == null)
+        {
+            return;
+        }
+
+        _ascensionSelector.Clear();
+
+        const int hardMaxAscension = 10;
+        int preferredAscension = 0;
+
+        try
+        {
+            var saveManagerType = ReflectionHelper.FindType("MegaCrit.Sts2.Core.Saves.SaveManager");
+            var saveManager = saveManagerType?.GetProperty("Instance", BindingFlags.Public | BindingFlags.Static)?.GetValue(null);
+            var progress = saveManager?.GetType().GetProperty("Progress", BindingFlags.Public | BindingFlags.Instance)?.GetValue(saveManager);
+            if (progress != null)
+            {
+                object? preferredObj =
+                    progress.GetType().GetProperty("PreferredMultiplayerAscension", BindingFlags.Public | BindingFlags.Instance)?.GetValue(progress)
+                    ?? progress.GetType().GetField("PreferredMultiplayerAscension", BindingFlags.Public | BindingFlags.Instance)?.GetValue(progress);
+                if (preferredObj is int preferred)
+                {
+                    preferredAscension = preferred;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            SingleDog.MainFile.Logger.Warn($"[SingleDog] 读取 Ascension 偏好失败，使用默认值: {ex.Message}");
+        }
+
+        for (int i = 0; i <= hardMaxAscension; i++)
+        {
+            _ascensionSelector.AddItem(i == 0 ? "0 (Off)" : i.ToString(), i);
+        }
+
+        int selected = Math.Clamp(preferredAscension, 0, hardMaxAscension);
+        _ascensionSelector.Select(selected);
+        _selectedAscension = selected;
     }
 
     public static CharacterSelectionPanel ShowSelectionPanel(Node parent)
