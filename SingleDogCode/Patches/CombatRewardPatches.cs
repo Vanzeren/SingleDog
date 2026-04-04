@@ -9,7 +9,6 @@ using MegaCrit.Sts2.Core.Rooms;
 using SingleDog.Controllers;
 using SingleDog.Policies;
 using SingleDog.Services;
-using SingleDog.Util;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -91,14 +90,17 @@ public static class CombatRewardOfferPatch
             var activeCharacter = SquadController.Instance.ActiveCharacter;
             if (activeCharacter == null)
             {
-                LocalPlayerContextHelper.TrySyncLocalContextToTrueLocalPlayer("[SquadRewards] after rewards (no active character)");
                 return;
             }
 
-            // Keep native view on active slot, then restore true-local context for map/progress systems.
+            if (activeCharacter.RuntimeNetId != 0)
+            {
+                LocalContext.NetId = activeCharacter.RuntimeNetId;
+                NativePlayerSwitchBridge.TrySetLocalContextNetIdPublic(activeCharacter.RuntimeNetId);
+            }
+
             NativePlayerSwitchBridge.EnsureSlotsBoundToRuntimePlayers(forceRebind: true);
             NativePlayerSwitchBridge.SwitchToSquadIndex(activeIndex);
-            LocalPlayerContextHelper.TrySyncLocalContextToTrueLocalPlayer("[SquadRewards] after rewards");
         }
         catch (Exception ex)
         {
