@@ -39,7 +39,6 @@ public partial class MainFile : Node
 
         Harmony = new Harmony(ModId);
         Harmony.PatchAll();
-
         Logger.Info("SingleDog Mod initialization complete.");
         Logger.Info("======================================");
     }

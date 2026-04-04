@@ -17,11 +17,34 @@ public partial class MapCharacterSwitchController : Node
     private ulong _lastSwitchAtMs;
     private int _pendingSwitchSteps;
 
+
+    public static MapCharacterSwitchController? Instance { get; private set; }
+
     public override void _Ready()
     {
+        Instance = this;
         SetProcessUnhandledInput(true);
         SetProcess(true);
-        SingleDog.MainFile.Logger.Info("[MapSwitch] controller ready. Switch button disabled, tab switching active.");
+        SingleDog.MainFile.Logger.Info("[MapSwitch] controller ready. Tab/L3 switching active.");
+    }
+
+    public override void _ExitTree()
+    {
+        Instance = null;
+    }
+
+    /// <summary>
+    /// 通过手柄 L3 触发切换（供 ControllerInputPatch 调用）
+    /// </summary>
+    public static void TriggerSwitchFromController()
+    {
+        if (Instance == null)
+        {
+            SingleDog.MainFile.Logger.Warn("[MapSwitch] Instance is null, cannot trigger switch from controller");
+            return;
+        }
+
+        Instance.TrySwitchOrQueue(false, fromKeyPress: true);
     }
 
     public override void _UnhandledInput(InputEvent @event)
@@ -40,21 +63,21 @@ public partial class MapCharacterSwitchController : Node
     {
         ApplyPendingSwitchesIfPossible();
 
-        bool down = Input.IsKeyPressed(Key.Tab);
-        if (!down)
+        // 键盘 Tab 键检测
+        bool tabDown = Input.IsKeyPressed(Key.Tab);
+        if (tabDown && !_tabConsumed)
+        {
+            _tabConsumed = true;
+            TrySwitchOrQueue(Input.IsKeyPressed(Key.Shift));
+        }
+        else if (!tabDown)
         {
             _tabConsumed = false;
-            return;
         }
 
-        if (_tabConsumed)
-        {
-            return;
-        }
-
-        TrySwitchOrQueue(Input.IsKeyPressed(Key.Shift));
-        _tabConsumed = true;
     }
+
+    // 手柄 L3 检测由 ControllerInputPatch 处理
 
     private void TrySwitchOrQueue(bool backward, bool fromKeyPress = false)
     {
@@ -140,4 +163,3 @@ public partial class MapCharacterSwitchController : Node
         SingleDog.MainFile.Logger.Info($"[MapSwitch] applied queued switch steps: {pending:+#;-#;0}");
     }
 }
-
