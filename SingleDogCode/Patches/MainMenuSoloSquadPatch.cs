@@ -5,6 +5,7 @@ using HarmonyLib;
 using MegaCrit.Sts2.Core.Nodes;
 using MegaCrit.Sts2.Core.Nodes.GodotExtensions;
 using MegaCrit.Sts2.Core.Nodes.Screens.MainMenu;
+using SingleDog.Controllers;
 using SingleDog.UI;
 
 namespace SingleDog.Patches;
@@ -14,6 +15,7 @@ public static class MainMenuSoloSquadPatch
 {
     private const string ButtonName = "SoloSquadButton";
     private const string ButtonLabel = "SingleDog";
+    private const string MapSwitchControllerNodeName = "SingleDog_MapSwitchController";
 
     private static readonly MethodInfo FocusedHandler =
         AccessTools.Method(typeof(NMainMenu), "MainMenuButtonFocused")!;
@@ -32,10 +34,43 @@ public static class MainMenuSoloSquadPatch
         try
         {
             AddSoloSquadButton(__instance);
+            EnsureMapSwitchController(__instance);
         }
         catch (Exception ex)
         {
             SingleDog.MainFile.Logger.Error($"[SingleDog] Failed to add main menu button: {ex}");
+        }
+    }
+
+    /// <summary>
+    /// 确保 MapSwitchController 存在于场景中，用于处理角色切换功能。
+    /// </summary>
+    private static void EnsureMapSwitchController(Node mainMenu)
+    {
+        try
+        {
+            var root = mainMenu.GetTree()?.Root;
+            if (root == null)
+            {
+                return;
+            }
+
+            if (root.HasNode(MapSwitchControllerNodeName))
+            {
+                return;
+            }
+
+            var controller = new MapCharacterSwitchController
+            {
+                Name = MapSwitchControllerNodeName
+            };
+
+            root.AddChild(controller);
+            SingleDog.MainFile.Logger.Info("[MapSwitch] Controller attached from MainMenuSoloSquadPatch.");
+        }
+        catch (Exception ex)
+        {
+            SingleDog.MainFile.Logger.Error($"[MapSwitch] Attach failed: {ex}");
         }
     }
 
