@@ -1,4 +1,4 @@
-﻿using SingleDog.Util;
+using SingleDog.Util;
 
 using System;
 using SingleDog.Services;
@@ -10,9 +10,9 @@ using System.Reflection;
 namespace SingleDog.Controllers;
 
 /// <summary>
-/// 鍘熺敓鐜╁鍒囨崲妗ワ細
-/// 1) 缁戝畾杩愯鏃?Player 鍒楄〃
-/// 2) 鍦ㄧ洰鏍囧璞″浘涓婅嚜鍔ㄥ彂鐜板苟璋冪敤鍙兘鐨勨€滃垏褰撳墠鐜╁鈥濇柟娉?灞炴€?/// </summary>
+/// 原生玩家切换桥：
+/// 1) 绑定运行�?Player 列表
+/// 2) 在目标对象图上自动发现并调用可能的“切当前玩家”方�?属�?/// </summary>
 public static class NativePlayerSwitchBridge
 {
     private static long _lastHudRefreshAtTicks;
@@ -237,31 +237,47 @@ public static class NativePlayerSwitchBridge
         {
             DisconnectPlayerEventsIfPresent(potionContainer);
 
+            // Conservative reset: clear holder content and holder nodes, but do not nuke container root children.
+            // Some static layout nodes under the container are required by Initialize and removing them can freeze UI.
             var holdersField = potionContainer.GetType().GetField("_holders", BindingFlags.NonPublic | BindingFlags.Instance);
-            if (holdersField?.GetValue(potionContainer) is not IEnumerable holders)
+            if (holdersField?.GetValue(potionContainer) is IEnumerable holders)
             {
+                foreach (var holder in holders.Cast<object>().ToList())
+                {
+                    if (holder == null)
+                    {
+                        continue;
+                    }
+
+                    RemoveAllChildren(holder);
+                    RemoveChildAndQueueFree(potionContainer, holder);
+                }
+            }
+
+            ClearCollectionFieldIfPresent(potionContainer, "_holders");
+            ClearCollectionFieldIfPresent(potionContainer, "_holderByPotion");
+            ClearCollectionFieldIfPresent(potionContainer, "_holdersByPotion");
+            ClearCollectionFieldIfPresent(potionContainer, "_potionHolders");
+        }
+        catch
+        {
+        }
+    }
+
+    private static void ClearCollectionFieldIfPresent(object owner, string fieldName)
+    {
+        try
+        {
+            var field = owner.GetType().GetField(fieldName, BindingFlags.NonPublic | BindingFlags.Instance);
+            if (field?.GetValue(owner) is IList list)
+            {
+                list.Clear();
                 return;
             }
 
-            foreach (var holder in holders)
+            if (field?.GetValue(owner) is IDictionary map)
             {
-                if (holder == null)
-                {
-                    continue;
-                }
-
-                var potionProp = holder.GetType().GetProperty("Potion", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
-                object? potion = potionProp?.GetValue(holder);
-                if (potion != null)
-                {
-                    RemoveChildAndQueueFree(holder, potion);
-
-                    var potionBackingField = holder.GetType().GetField("<Potion>k__BackingField", BindingFlags.NonPublic | BindingFlags.Instance);
-                    if (potionBackingField != null)
-                    {
-                        potionBackingField.SetValue(holder, null);
-                    }
-                }
+                map.Clear();
             }
         }
         catch
@@ -487,7 +503,7 @@ public static class NativePlayerSwitchBridge
     }
 
     /// <summary>
-    /// 灏嗚鑹叉Ы浣嶇殑褰撳墠鑳介噺鍊煎悓姝ュ啓鍏ュ師鐢?PlayerCombatState锛岀‘淇濆垏鎹㈠悗鑳介噺鏄剧ず姝ｇ‘銆?    /// </summary>
+    /// 将角色槽位的当前能量值同步写入原�?PlayerCombatState，确保切换后能量显示正确�?    /// </summary>
     private static void TrySyncNativePlayerEnergyForSlot(object me, int squadIndex)
     {
         try
@@ -507,7 +523,7 @@ public static class NativePlayerSwitchBridge
                 return;
             }
 
-            // 灏濊瘯 EnergyModel 妯″紡锛欵nergy.Current 鎴?Energy._current
+            // 尝试 EnergyModel 模式：Energy.Current �?Energy._current
             object? energyModel =
                 pcs.GetType().GetProperty("Energy", BindingFlags.Public | BindingFlags.Instance)?.GetValue(pcs)
                 ?? pcs.GetType().GetField("_energy", BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(pcs);
@@ -556,12 +572,12 @@ public static class NativePlayerSwitchBridge
     }
 
     /// <summary>
-    /// 濡傛灉鐩爣鐜╁鎵嬩腑娌℃湁鐗岋紙棣栨鍒囨崲鍒拌瑙掕壊锛夛紝瑙﹀彂娓告垙涓哄叾鎶借捣濮嬫墜鐗屻€?    /// </summary>
+    /// 如果目标玩家手中没有牌（首次切换到该角色），触发游戏为其抽起始手牌�?    /// </summary>
     private static void TryEnsurePlayerHasInitialHand(object me, int squadIndex)
     {
         try
         {
-            // 涓嶄负 slot 0 骞查鈥斺€旀父鎴忚嚜宸卞鐞嗕富鐜╁
+            // 不为 slot 0 干预——游戏自己处理主玩家
             if (squadIndex == 0)
             {
                 return;
@@ -578,7 +594,7 @@ public static class NativePlayerSwitchBridge
             var cardsObj = handPile?.GetType().GetProperty("Cards", BindingFlags.Public | BindingFlags.Instance)?.GetValue(handPile);
             if (cardsObj is IEnumerable existing && existing.Cast<object>().Any())
             {
-                // 鎵嬬墝闈炵┖锛屼笉闇€瑕侀澶栨娊鐗?                return;
+                // 手牌非空，不需要额外抽�?                return;
             }
 
             SingleDog.MainFile.Logger.Info($"[NativeSwitch] slot={squadIndex} has empty hand, attempting initial draw.");
@@ -594,7 +610,7 @@ public static class NativePlayerSwitchBridge
     {
         const int drawCount = 5;
 
-        // 灏濊瘯 Player.DrawCards(int)
+        // 尝试 Player.DrawCards(int)
         foreach (var name in new[] { "DrawCards", "DrawStartingHand", "DrawInitialHand", "DrawStartHand" })
         {
             var m = player.GetType().GetMethod(name, BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
@@ -631,7 +647,7 @@ public static class NativePlayerSwitchBridge
             return;
         }
 
-        // 灏濊瘯 PlayerCombatState.DrawCards(int)
+        // 尝试 PlayerCombatState.DrawCards(int)
         var pcsDrawCards = pcs.GetType().GetMethod("DrawCards", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
         if (pcsDrawCards != null)
         {
@@ -698,7 +714,7 @@ public static class NativePlayerSwitchBridge
             }
 
             TrySyncNativePlayerEnergyForSlot(me, squadIndex);
-            // TryEnsurePlayerHasInitialHand 鏆傛椂绂佺敤锛?            // DrawCards 浼氬悜娓告垙 action queue 閲屾帓闃燂紝瀵艰嚧涓嬩竴鍥炲悎鏃堕潪褰撳墠瑙掕壊鐨勭墝娣峰叆鍙鎵嬬墝閫犳垚 NPE銆?            // 闇€瑕佹壘鍒版纭殑銆屼粎濉厖 PlayerCombatState 鑰屼笉瑙﹀彂 UI draw action銆嶇殑 API 鍚庡啀鍚敤銆?            // TryEnsurePlayerHasInitialHand(me, squadIndex);
+            // TryEnsurePlayerHasInitialHand 暂时禁用�?            // DrawCards 会向游戏 action queue 里排队，导致下一回合时非当前角色的牌混入可视手牌造成 NPE�?            // 需要找到正确的「仅填充 PlayerCombatState 而不触发 UI draw action」的 API 后再启用�?            // TryEnsurePlayerHasInitialHand(me, squadIndex);
 
             bool piles = TryRebindCombatPiles(ui, me);
             var meterResult = TryRebindCombatMeters(ui, me);
@@ -755,7 +771,7 @@ public static class NativePlayerSwitchBridge
 
             var cardList = cards.Cast<object>().Where(card => card != null).ToList();
 
-            // 灏濊瘯澶氱鍙兘鐨勫睘鎬?瀛楁鍚嶆潵鑾峰彇鎵嬬墝瀹瑰櫒鑺傜偣
+            // 尝试多种可能的属�?字段名来获取手牌容器节点
             var holderContainer =
                 hand.GetType().GetProperty("CardHolderContainer", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(hand)
                 ?? hand.GetType().GetProperty("HandContainer", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(hand)
@@ -786,7 +802,7 @@ public static class NativePlayerSwitchBridge
             }
             else
             {
-                // 鍥為€€锛氱洿鎺ョ敤 GetChildren 浠?hand 鑷韩鏌ユ壘骞舵竻闄ゆ墍鏈夋寔鏈?CardModel 鐨勫瓙鑺傜偣
+                // 回退：直接用 GetChildren �?hand 自身查找并清除所有持�?CardModel 的子节点
                 object? directChildren = InvokeGetChildren(hand);
                 if (directChildren is IEnumerable directEnum)
                 {
@@ -829,7 +845,7 @@ public static class NativePlayerSwitchBridge
                 return -1;
             }
 
-            // 纭畾 NPlayerHand.Add 鐨勫疄闄呭弬鏁版暟閲忥紝閬垮厤 Parameter count mismatch
+            // 确定 NPlayerHand.Add 的实际参数数量，避免 Parameter count mismatch
             var addMethodParams = addMethod.GetParameters();
             int added = 0;
             foreach (var card in cardList)
@@ -1026,7 +1042,7 @@ public static class NativePlayerSwitchBridge
                 return (false, false);
             }
 
-            // 验证 Player 对象有效：检查 PlayerCombatState 是否可访问
+            // ��֤ Player ������Ч����� PlayerCombatState �Ƿ�ɷ���
             var pcs = me.GetType().GetProperty("PlayerCombatState", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(me)
                 ?? me.GetType().GetField("PlayerCombatState", BindingFlags.NonPublic | BindingFlags.Instance)?.GetValue(me);
             if (pcs == null)
@@ -1321,4 +1337,5 @@ public static class NativePlayerSwitchBridge
     }
 
 }
+
 
