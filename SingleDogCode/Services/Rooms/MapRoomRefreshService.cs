@@ -20,6 +20,7 @@ namespace SingleDog.Services;
 internal static class MapRoomRefreshService
 {
     private static readonly Dictionary<ulong, MerchantInventory> MerchantInventoryByPlayer = new();
+    private static MerchantRoom? CachedMerchantRoom;
 
     public static void RebuildMerchantRoomForActivePlayer()
     {
@@ -41,6 +42,8 @@ internal static class MapRoomRefreshService
             {
                 return;
             }
+
+            EnsureMerchantCacheBoundToCurrentRoom(room);
 
             bool reopenInventory = currentRoom.Inventory?.IsOpen == true;
             var activePlayer = SquadPlayerResolverService.ResolveActiveRunPlayer(players);
@@ -184,5 +187,17 @@ internal static class MapRoomRefreshService
         }
 
         MerchantInventoryByPlayer[inventory.Player.NetId] = inventory;
+    }
+
+    private static void EnsureMerchantCacheBoundToCurrentRoom(MerchantRoom room)
+    {
+        if (ReferenceEquals(CachedMerchantRoom, room))
+        {
+            return;
+        }
+
+        CachedMerchantRoom = room;
+        MerchantInventoryByPlayer.Clear();
+        SingleDog.MainFile.Logger.Info("[MapSwitch] detected new merchant room; cleared per-player merchant inventory cache.");
     }
 }
